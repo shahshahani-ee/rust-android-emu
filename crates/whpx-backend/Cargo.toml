@@ -1,0 +1,15 @@
+[package]
+name = "whpx-backend"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+log.workspace = true
+windows-sys.workspace = true
+
+[dev-dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }

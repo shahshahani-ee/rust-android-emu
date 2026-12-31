@@ -1,0 +1,16 @@
+[package]
+name = "vmm-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+log.workspace = true
+whpx-backend = { path = "../whpx-backend" }
+boot-loader = { path = "../boot-loader" }
+devices = { path = "../devices" }
+virtio = { path = "../virtio" }
+net-stack = { path = "../net-stack" }
+bt-bridge = { path = "../bt-bridge" }
+display = { path = "../display" }

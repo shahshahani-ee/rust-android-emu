@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/whpx-backend",
+    "crates/boot-loader",
+    "crates/devices",
+    "crates/virtio",
+    "crates/net-stack",
+    "crates/bt-bridge",
+    "crates/display",
+    "crates/vmm-core",
+    "crates/emu-cli",
+    "crates/emu-bt",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1.0"
+thiserror = "2.0"
+log = "0.4"
+env_logger = "0.11"
+clap = { version = "4.5", features = ["derive"] }
+winit = "0.30"
+softbuffer = "0.4"
+raw-window-handle = "0.6"
+smoltcp = { version = "0.12", default-features = false, features = [
+    "std",
+    "medium-ethernet",
+    "proto-ipv4",
+    "socket-tcp",
+    "socket-udp",
+] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Hypervisor",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
