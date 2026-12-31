@@ -208,6 +208,8 @@ impl GfxstreamBackend {
                 path_entries.push(p);
             }
         }
+        // The C++ runtime that the library needs; not every PC has its own.
+        path_entries.extend(emu_lib64_dir.parent().map(Path::to_path_buf));
         let existing_path = std::env::var_os("PATH").unwrap_or_default();
         let mut new_path = std::ffi::OsString::new();
         for p in &path_entries {

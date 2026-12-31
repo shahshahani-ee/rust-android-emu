@@ -10,6 +10,7 @@ members = [
     "crates/display",
     "crates/vmm-core",
     "crates/emu-cli",
+    "crates/bluelark",
     "crates/emu-bt",
 ]
 

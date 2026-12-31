@@ -15,8 +15,14 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 #[cfg(target_os = "windows")]
-use winit::platform::windows::WindowAttributesExtWindows;
+use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
 use winit::window::{Window, WindowId};
+
+/// The icon built into the running program, if it has one.
+fn program_icon() -> Option<winit::window::Icon> {
+    const FIRST_ICON: u16 = 1;
+    winit::window::Icon::from_resource(FIRST_ICON, None).ok()
+}
 
 /// Callback invoked when a file is dropped onto the emulator window.
 pub type FileDropCallback = Arc<dyn Fn(PathBuf) + Send + Sync>;
@@ -219,7 +225,7 @@ impl ApplicationHandler<UserEvent> for EmuWindowApp {
             .with_title(&self.title)
             .with_inner_size(LogicalSize::new(self.init_width, self.init_height));
         #[cfg(target_os = "windows")]
-        let attrs = attrs.with_drag_and_drop(true);
+        let attrs = attrs.with_drag_and_drop(true).with_window_icon(program_icon());
         let window = Arc::new(event_loop.create_window(attrs).expect("create winit window"));
         let context = Context::new(Arc::clone(&window)).expect("create softbuffer context");
         let surface = Surface::new(&context, Arc::clone(&window)).expect("create softbuffer surface");
@@ -581,7 +587,7 @@ impl ApplicationHandler<UserEvent> for NativeWindowApp {
             .with_title(&self.title)
             .with_inner_size(LogicalSize::new(self.init_width, self.init_height));
         #[cfg(target_os = "windows")]
-        let attrs = attrs.with_drag_and_drop(true);
+        let attrs = attrs.with_drag_and_drop(true).with_window_icon(program_icon());
         let window = Arc::new(event_loop.create_window(attrs).expect("create winit window"));
         let sz = window.inner_size();
         if let Ok(wh) = window.window_handle() {

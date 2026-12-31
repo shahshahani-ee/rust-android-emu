@@ -1,9 +1,8 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
-use std::fs::{self, OpenOptions};
+use emu_cli::{start_android, AndroidOptions};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use vmm_core::{DiskConfig, VmConfig};
+use vmm_core::VmConfig;
 
 /// Outside 5554-5585, which adb scans for Google's emulator, and not the 5555 used by the
 /// original copy of this project, so both can run at once.
@@ -91,57 +90,6 @@ enum Commands {
     },
 }
 
-fn parse_vbmeta_params(textproto_path: &Path) -> Result<Vec<String>> {
-    let text = fs::read_to_string(textproto_path)
-        .with_context(|| format!("Failed to read {textproto_path:?}"))?;
-    let mut params = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("param:") {
-            let val = rest.trim().trim_matches('"');
-            if !val.is_empty() {
-                params.push(val.to_string());
-            }
-        }
-    }
-    Ok(params)
-}
-
-fn find_sdk_root(sdk_dir: &Path) -> Option<PathBuf> {
-    sdk_dir.ancestors().nth(4).map(|p| p.to_path_buf())
-}
-
-fn find_mke2fs(sdk_dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    let sdk_root = find_sdk_root(sdk_dir)?;
-    let exe = sdk_root.join("platform-tools").join("mke2fs.exe");
-    let conf = sdk_root.join("platform-tools").join("mke2fs.conf");
-    if exe.exists() {
-        Some((exe, conf))
-    } else {
-        None
-    }
-}
-
-fn find_gfxstream_dir(sdk_dir: &Path) -> Option<PathBuf> {
-    let sdk_root = find_sdk_root(sdk_dir)?;
-    let lib64 = sdk_root.join("emulator").join("lib64");
-    if lib64.join("libgfxstream_backend.dll").exists() {
-        Some(lib64)
-    } else {
-        None
-    }
-}
-
-fn find_adb(sdk_dir: &Path) -> Option<PathBuf> {
-    let sdk_root = find_sdk_root(sdk_dir)?;
-    let exe = sdk_root.join("platform-tools").join("adb.exe");
-    if exe.exists() {
-        Some(exe)
-    } else {
-        None
-    }
-}
-
 fn resolve_android13_sdk_dir(cli_sdk_dir: Option<PathBuf>) -> PathBuf {
     if let Some(dir) = cli_sdk_dir {
         return dir;
@@ -178,48 +126,6 @@ fn resolve_data_dir(cli_data_dir: Option<PathBuf>, sdk_dir: &Path) -> PathBuf {
     } else {
         base
     }
-}
-
-fn ensure_writable_images(sdk_dir: &Path, data_dir: &Path) -> Result<(PathBuf, PathBuf)> {
-    fs::create_dir_all(data_dir)?;
-
-    let enc_dst = data_dir.join("encryptionkey.img");
-    if !enc_dst.exists() {
-        let enc_src = sdk_dir.join("encryptionkey.img");
-        log::info!("Copying {:?} -> {:?}", enc_src, enc_dst);
-        fs::copy(&enc_src, &enc_dst)?;
-    }
-
-    let userdata_dst = data_dir.join("userdata.img");
-    if !userdata_dst.exists() {
-        log::info!("Creating 2 GiB ext4 userdata image at {:?}", userdata_dst);
-        let f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&userdata_dst)?;
-        f.set_len(2 * 1024 * 1024 * 1024)?;
-        drop(f);
-
-        if let Some((mke2fs, conf)) = find_mke2fs(sdk_dir) {
-            let mut cmd = Command::new(&mke2fs);
-            if conf.exists() {
-                cmd.env("MKE2FS_CONFIG", &conf);
-            }
-            let status = cmd
-                .args(["-t", "ext4", "-b", "4096", "-O", "encrypt,quota,verity", "-F"])
-                .arg(&userdata_dst)
-                .status()
-                .context("Failed to execute mke2fs.exe")?;
-            if !status.success() {
-                anyhow::bail!("mke2fs failed formatting {:?}", userdata_dst);
-            }
-        } else {
-            log::warn!("mke2fs.exe not found; userdata.img left unformatted");
-        }
-    }
-
-    Ok((userdata_dst, enc_dst))
 }
 
 fn main() -> Result<()> {
@@ -272,6 +178,7 @@ fn main() -> Result<()> {
                 interactive_console: false,
                 max_seconds,
                 shell_cmd: None,
+                title: "Rust Android Emulator".to_string(),
             })?;
         }
         Commands::Android13 {
@@ -294,100 +201,21 @@ fn main() -> Result<()> {
             let sdk_dir = resolve_android13_sdk_dir(sdk_dir);
             let data_dir = resolve_data_dir(data_dir, &sdk_dir);
             log::info!("Using Android SDK image: {:?} (data dir: {:?})", sdk_dir, data_dir);
-            let (userdata_img, enc_img) = ensure_writable_images(&sdk_dir, &data_dir)?;
-            let vbmeta_params = parse_vbmeta_params(&sdk_dir.join("VerifiedBootParams.textproto"))?;
-            let gfxstream_lib_dir = if no_gfxstream {
-                None
-            } else {
-                find_gfxstream_dir(&sdk_dir)
-            };
-            let adb_path = find_adb(&sdk_dir);
-
-            let mut cmdline_parts = vec![
-                "console=hvc0".to_string(),
-                // Wiping every page as it is handed out would make even memory that Android only
-                // holds back for Windows take up real memory
-                "init_on_alloc=0".to_string(),
-                // Keeps the log service from copying everything to a console nobody reads
-                "androidboot.logcat=*:S".to_string(),
-                "nokaslr".to_string(),
-                "pci=nocrs".to_string(),
-                "androidboot.hardware=ranchu".to_string(),
-                "androidboot.qemu=1".to_string(),
-                "androidboot.console=hvc0".to_string(),
-                "androidboot.boot_devices=pci0000:00/0000:00:03.0".to_string(),
-                "androidboot.selinux=permissive".to_string(),
-                "androidboot.hardware.hwcomposer=ranchu".to_string(),
-                "androidboot.opengles.version=196608".to_string(),
-                "androidboot.debug.hwui.renderer=skiagl".to_string(),
-                "androidboot.qemu.vsync=60".to_string(),
-            ];
-            // Each character on the serial port stops the guest once, so only on request. First
-            // in line, because the last console becomes /dev/console.
-            cmdline_parts.insert(
-                0,
-                if kernel_log {
-                    "console=ttyS0,115200 earlyprintk=serial,0x3f8,115200 keep_bootcon"
-                } else {
-                    "loglevel=4"
-                }
-                .to_string(),
-            );
-            if gfxstream_lib_dir.is_some() {
-                cmdline_parts.push("androidboot.hardware.gltransport=virtio-gpu-pipe".to_string());
-                cmdline_parts.push("androidboot.qemu.gltransport=virtio-gpu-pipe".to_string());
-                cmdline_parts.push("androidboot.hardwareegl=emulation".to_string());
-            } else {
-                cmdline_parts.push("androidboot.hardware.gralloc=minigbm".to_string());
-                cmdline_parts.push("androidboot.hardware.hwcomposer.mode=client".to_string());
-                cmdline_parts.push("androidboot.hardwareegl=angle".to_string());
-            }
-            cmdline_parts.extend(vbmeta_params);
-            let cmdline = cmdline_parts.join(" ");
-
-            let disks = vec![
-                DiskConfig {
-                    path: sdk_dir.join("system.img"),
-                    read_only: true,
-                    pci_slot: 3, // vda: GPT vbmeta + super
-                    serial_id: "android-system".to_string(),
-                },
-                DiskConfig {
-                    path: sdk_dir.join("vendor.img"),
-                    read_only: true,
-                    pci_slot: 4, // vdb
-                    serial_id: "android-vendor".to_string(),
-                },
-                DiskConfig {
-                    path: userdata_img,
-                    read_only: false,
-                    pci_slot: 5, // vdc: /data
-                    serial_id: "android-userdata".to_string(),
-                },
-                DiskConfig {
-                    path: enc_img,
-                    read_only: false,
-                    pci_slot: 6, // vdd: 0000:00:06.0 -> /metadata
-                    serial_id: "android-metadata".to_string(),
-                },
-            ];
-
-            vmm_core::run_vm(VmConfig {
-                kernel_path: sdk_dir.join("kernel-ranchu"),
-                initrd_path: Some(sdk_dir.join("ramdisk.img")),
-                cmdline,
+            start_android(AndroidOptions {
+                sdk_dir,
+                data_dir,
+                title: "Rust Android Emulator".to_string(),
                 ram_mb,
-                vcpu_count: vcpus,
-                disks,
-                display_width: width,
-                display_height: height,
-                gfxstream_lib_dir,
+                vcpus,
+                width,
+                height,
+                use_gfxstream: !no_gfxstream,
                 adb_port,
                 bt_test_device,
-                adb_path,
                 install_apk,
                 headless,
-                interactive_console: interactive,
+                kernel_log,
+                interactive,
                 max_seconds,
                 shell_cmd,
             })?;

@@ -66,6 +66,8 @@ pub struct VmConfig {
     pub interactive_console: bool,
     pub max_seconds: Option<u64>,
     pub shell_cmd: Option<String>,
+    /// Title of the window.
+    pub title: String,
 }
 
 struct GuestMemoryAdapter {
@@ -934,11 +936,7 @@ pub fn run_vm(config: VmConfig) -> Result<()> {
         })
     };
 
-    let base_title = if gfxstream.is_some() {
-        "Rust Android Emulator (WHPX + Gfxstream 3D)".to_string()
-    } else {
-        "Rust Android Emulator (WHPX)".to_string()
-    };
+    let base_title = config.title.clone();
 
     let apk_installer = ApkInstaller::start(
         config.adb_path.clone(),

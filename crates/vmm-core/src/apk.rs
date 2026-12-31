@@ -2,11 +2,15 @@ use display::SharedFramebuffer;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
+
+/// Keeps `adb` from opening a console window.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Guest shell one-liner that:
 /// 1. Bridges `eth0` + `wlan1` on `br0` (`10.0.2.15/24` for ADB, policy-routed only for `10.0.2.15`).
@@ -202,6 +206,7 @@ fn set_transient_title(
 fn run_adb(adb_exe: &Path, args: &[&str]) -> Result<(bool, String, String), String> {
     let out = Command::new(adb_exe)
         .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("Failed to execute {:?}: {e}", adb_exe))?;
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
